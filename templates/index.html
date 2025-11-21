@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EPUB 轉 PDF 工具</title>
+    <style>
+        body {
+            font-family: 'Microsoft JhengHei', sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #f0f2f5;
+            margin: 0;
+        }
+        .container {
+            background-color: white;
+            padding: 2.5rem;
+            border-radius: 12px;
+            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.1);
+            text-align: center;
+            width: 420px;
+        }
+        h1 { color: #2c3e50; margin-bottom: 20px; }
+        
+        .upload-area {
+            border: 2px dashed #cbd5e0;
+            padding: 30px 20px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s;
+            background: #f8fafc;
+        }
+        .upload-area:hover { border-color: #4299e1; background: #ebf8ff; }
+        
+        .btn {
+            background-color: #4299e1;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 16px;
+            width: 100%;
+            margin-top: 20px;
+            font-weight: bold;
+            transition: background 0.3s;
+        }
+        .btn:hover { background-color: #3182ce; }
+        .btn:disabled { background-color: #a0aec0; cursor: not-allowed; }
+
+        /* 進度條樣式 */
+        .progress-container {
+            margin-top: 25px;
+            display: none; /* 預設隱藏 */
+            text-align: left;
+        }
+        .progress-bar-bg {
+            width: 100%;
+            height: 20px;
+            background-color: #e2e8f0;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        .progress-bar-fill {
+            height: 100%;
+            width: 0%;
+            background-color: #48bb78; /* 綠色 */
+            transition: width 0.3s ease;
+            text-align: center;
+            line-height: 20px;
+            color: white;
+            font-size: 12px;
+        }
+        .status-text {
+            margin-top: 8px;
+            font-size: 14px;
+            color: #718096;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>📚 EPUB 轉 PDF</h1>
+    
+    <div class="upload-area" onclick="document.getElementById('fileInput').click()">
+        <p id="fileNameDisplay">📂 點擊選擇檔案 (.epub)</p>
+        <input type="file" id="fileInput" accept=".epub" style="display: none;" onchange="handleFileSelect()">
+    </div>
+
+    <button id="startBtn" class="btn" onclick="startProcess()">開始轉換</button>
+
+    <!-- 進度條區域 -->
+    <div class="progress-container" id="progressArea">
+        <div class="progress-bar-bg">
+            <div class="progress-bar-fill" id="progressBar">0%</div>
+        </div>
+        <div class="status-text" id="statusText">準備中...</div>
+    </div>
+</div>
+
+<script>
+    let selectedFile = null;
+
+    function handleFileSelect() {
+        const input = document.getElementById('fileInput');
+        if (input.files.length > 0) {
+            selectedFile = input.files[0];
+            document.getElementById('fileNameDisplay').textContent = "✅ 已選擇: " + selectedFile.name;
+            document.getElementById('fileNameDisplay').style.color = "#2b6cb0";
+            document.getElementById('fileNameDisplay').style.fontWeight = "bold";
+        }
+    }
+
+    async function startProcess() {
+        if (!selectedFile) {
+            alert("請先選擇檔案！");
+            return;
+        }
+
+        // UI 初始化
+        const btn = document.getElementById('startBtn');
+        const progressArea = document.getElementById('progressArea');
+        const progressBar = document.getElementById('progressBar');
+        const statusText = document.getElementById('statusText');
+
+        btn.disabled = true;
+        progressArea.style.display = 'block';
+        statusText.textContent = "正在上傳檔案...";
+        progressBar.style.width = "0%";
+        progressBar.textContent = "0%";
+
+        // 1. 上傳檔案
+        const formData = new FormData();
+        formData.append('file', selectedFile);
+
+        try {
+            const uploadRes = await fetch('/upload', {
+                method: 'POST',
+                body: formData
+            });
+            const uploadData = await uploadRes.json();
+
+            if (uploadData.status !== 'success') {
+                throw new Error(uploadData.message);
+            }
+
+            // 2. 開始監聽轉換進度 (EventSource)
+            statusText.textContent = "轉換中，請稍候...";
+            const filename = uploadData.filename;
+            const eventSource = new EventSource(`/stream_convert/${filename}`);
+
+            eventSource.onmessage = function(event) {
+                const data = event.data;
+
+                if (data === "DONE") {
+                    // 轉換完成
+                    progressBar.style.width = "100%";
+                    progressBar.textContent = "100%";
+                    statusText.textContent = "🎉 轉換完成！正在下載...";
+                    eventSource.close(); // 關閉連線
+                    
+                    // 觸發下載
+                    window.location.href = `/download/${filename}`;
+                    
+                    // 重置按鈕
+                    setTimeout(() => {
+                        btn.disabled = false;
+                        btn.textContent = "再轉一個";
+                    }, 2000);
+                } else if (data.startsWith("error:")) {
+                    // 發生錯誤
+                    statusText.textContent = "❌ " + data.split(":")[1];
+                    statusText.style.color = "red";
+                    eventSource.close();
+                    btn.disabled = false;
+                } else {
+                    // 更新進度條 (data 是數字)
+                    progressBar.style.width = data + "%";
+                    progressBar.textContent = data + "%";
+                }
+            };
+
+            eventSource.onerror = function() {
+                // 如果連線意外中斷
+                if (progressBar.style.width !== "100%") {
+                    statusText.textContent = "⚠️ 連線中斷，但在背景可能仍在執行...";
+                    eventSource.close();
+                    btn.disabled = false;
+                }
+            };
+
+        } catch (error) {
+            alert("發生錯誤: " + error.message);
+            btn.disabled = false;
+            progressArea.style.display = 'none';
+        }
+    }
+</script>
+
+</body>
+</html>

@@ -1,0 +1,16 @@
+# 忽略 Python 編譯檔
+__pycache__/
+*.pyc
+venv/
+
+# 忽略巨大的 Calibre 工具 (使用者需要自己下載)
+Calibre Portable/
+
+# 忽略上傳和轉檔後的 PDF (保留資料夾結構，但不備份內容)
+uploads/*
+outputs/*
+!uploads/.gitkeep
+!outputs/.gitkeep
+
+# 忽略 VS Code 設定檔
+.vscode/
